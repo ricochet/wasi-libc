@@ -1,0 +1,17 @@
+package test:simple;
+
+interface i {
+  park: async func() -> u32;
+  yield-with-context: async func() -> u32;
+  barge-in: func() -> u32;
+  release: func();
+  t-status: func() -> u32;
+}
+
+world caller {
+  import i;
+}
+
+world callee {
+  export i;
+}

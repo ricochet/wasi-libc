@@ -342,6 +342,29 @@ static void task_stack_free(void *stack) {
   }
 }
 
+// The task context (`__wasilibc_task_context_get`) is per task, but it's stored
+// in TLS, which every task shares. A task that's blocked in the middle of its
+// execution (e.g. in a blocking read inside an export) has gone through no
+// hook, so its value is still in TLS when another task starts or resumes.
+//
+// So each activation (a start or resume, until the matching finish or block)
+// saves the value it found in the top bytes of its fresh stack, runs with its
+// own, and puts the saved one back when it leaves. This relies on context slot
+// 0 at the block/finish being the stack pointer returned at the start/resume.
+#define ACTIVATION_SAVE_SIZE 16
+
+static void *activation_enter(void *own_context) {
+  void **sp = (void **)((char *)task_stack_alloc() - ACTIVATION_SAVE_SIZE);
+  *sp = __wasilibc_task_context_get();
+  __wasilibc_task_context_set(own_context);
+  return sp;
+}
+
+static void activation_leave(void *stack) {
+  __wasilibc_task_context_set(*(void **)stack);
+  task_stack_free((char *)stack + ACTIVATION_SAVE_SIZE);
+}
+
 // Codes passed to `__wasilibc_task_hook` which are synthesized in the
 // `wit-component` crate in wasm-tools.
 #define SYNC_START 0
@@ -380,7 +403,7 @@ void *__wasilibc_task_hook(int hook, void *prev_context_0, void *hook_stack) {
     case POST_RETURN_START:
       setup_implicit_main_tls();
       assert(!prev_context_0);
-      return task_stack_alloc();
+      return activation_enter(NULL);
 
     // A unit of work from above has completed. Deallocate the stack and that's
     // pretty much it. The main thread TLS is still in place, but that's fine as
@@ -390,20 +413,19 @@ void *__wasilibc_task_hook(int hook, void *prev_context_0, void *hook_stack) {
     case INITIALIZE_FINISH:
     case RESOURCE_DTOR_FINISH:
     case POST_RETURN_FINISH:
-      task_stack_free(prev_context_0);
+      activation_leave(prev_context_0);
       return NULL;
 
     // An async task is blocking, so deallocate the stack. This will then use
     // context slot 0, now no longer in use, as storage for the task context
     // pointer manually configured through wasi-libc. This is a special TLS
     // value which is preserved here to ensure that it's task-local, not shared
-    // amongst all tasks through the shared TLS block. Note that this replaces
-    // the previous value to `NULL` to prevent leaking it anywhere else by
-    // accident.
+    // amongst all tasks through the shared TLS block. Leaving the activation
+    // puts back whatever value was there before it, so this task's value
+    // doesn't leak anywhere else.
     case ASYNC_BLOCK: {
-      task_stack_free(prev_context_0);
       void *to_preserve = __wasilibc_task_context_get();
-      __wasilibc_task_context_set(NULL);
+      activation_leave(prev_context_0);
       return to_preserve;
     }
 
@@ -411,8 +433,7 @@ void *__wasilibc_task_hook(int hook, void *prev_context_0, void *hook_stack) {
     // (or null if it wasn't ever set previously) and then allocate a fresh
     // stack.
     case ASYNC_RESUME:
-      __wasilibc_task_context_set(prev_context_0);
-      return task_stack_alloc();
+      return activation_enter(prev_context_0);
 
     // For `realloc` we know that it'll return quickly, have bounded stack
     // usage, and not be reentrant. Use the hook stack we're already executing

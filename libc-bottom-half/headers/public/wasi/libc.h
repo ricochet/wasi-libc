@@ -148,7 +148,16 @@ int __wasilibc_futex_wake(volatile int *addr, int count, unsigned flags);
 ///
 /// The `__wasm_task_hook` function defined in `wasi-libc` will save/restore
 /// this task context at appropriate points to ensure that the pointers
-/// configured here are saved/preserved across tasks.
+/// configured here are saved/preserved across tasks. That includes a task that
+/// starts and finishes while another is blocked in the middle of its
+/// execution (e.g. a synchronous export called while an async export is blocked
+/// in `read`). It doesn't include two tasks that are both blocked mid-execution
+/// and resume in a different order than they blocked in, which only stackful
+/// async exports can do.
+///
+/// With cooperative threads each pthread has its own TLS, so a pthread has its
+/// own task context, starting out NULL, rather than the one of the task that
+/// created it.
 void *__wasilibc_task_context_get(void);
 void __wasilibc_task_context_set(void *ctx);
 

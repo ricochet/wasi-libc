@@ -1498,6 +1498,11 @@ if (HAVE_WASM_LIBCALL_THREAD_CONTEXT)
   add_composition_test(task_mutex)
 endif()
 
+# `park` blocks on an in-component pipe, which needs another thread to write it.
+if (ENABLE_COOP_THREADS)
+  add_composition_test(task_context_park)
+endif()
+
 # ========= Testing Python =============================
 
 # If enabled add a copy of Python which is built against `wasi-libc` and run
