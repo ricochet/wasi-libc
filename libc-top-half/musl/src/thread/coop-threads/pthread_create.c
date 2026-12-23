@@ -226,7 +226,9 @@ static void init_file_lock(FILE *f) {
     f->lock = 0;
 }
 
-int __pthread_create(pthread_t *restrict res,
+// `res` is not `restrict`: the new thread may read `*res` through another
+// pointer during the switch below, so the store must not be moved past it.
+int __pthread_create(pthread_t *res,
                      const pthread_attr_t *restrict attrp,
                      void *(*entry)(void *), void *restrict arg) {
   int ret, c11 = (attrp == __ATTRP_C11_THREAD);
@@ -382,11 +384,15 @@ int __pthread_create(pthread_t *restrict res,
     return EAGAIN;
   }
 
+  // Store the handle before the new thread first runs, i.e. before the switch
+  // below: it may read the handle (e.g. through a global the caller passed as
+  // `res`) before it ever switches back here.
+  *res = new;
+
   // Eagerly run the newly-created thread
   // TODO(wasip3): make this configurable, perhaps through scheduler options?
   wasip3_thread_yield_then_resume(new->tid);
 
-  *res = new;
   return 0;
 fail:
   return EAGAIN;
