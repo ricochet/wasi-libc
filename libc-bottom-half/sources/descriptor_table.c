@@ -250,12 +250,12 @@ int descriptor_table_get(int fd, descriptor_table_entry_t *entry) {
 // Some large but not too large value to allow `dup2` to dos this process.
 #define MAX_DESCRIPTOR (1 << 20)
 
-int descriptor_table_dup(int fd, enum dup_op_t op, int arg) {
-  if (!stdio_initialized && init_stdio() < 0)
-    return -1;
-
-  STRONG_LOCK(global_table.lock);
-  defer STRONG_UNLOCK(global_table.lock);
+// Performs `descriptor_table_dup` with the table locked. If `dup2`/`dup3`
+// replaces an open descriptor, the replaced entry is moved to `*replaced`
+// rather than released here, since releasing it may block.
+static int descriptor_table_dup_locked(int fd, enum dup_op_t op, int arg,
+                                       descriptor_table_entry_t *replaced) {
+  STRONG_ASSERT_HELD(global_table.lock);
 
   descriptor_table_entry_t *entry_ptr = table_lookup(&global_table, fd);
   if (!entry_ptr)
@@ -290,9 +290,8 @@ int descriptor_table_dup(int fd, enum dup_op_t op, int arg) {
     descriptor_table_entry_inc(entry);
 
     if (table_entry->occupied) {
-      descriptor_table_entry_t prev = table_entry->entry;
+      *replaced = table_entry->entry;
       table_entry->entry = entry;
-      descriptor_table_entry_dec(prev);
     } else {
       table_entry->entry = entry;
       table_entry->occupied = true;
@@ -325,6 +324,22 @@ int descriptor_table_dup(int fd, enum dup_op_t op, int arg) {
   default:
     __builtin_trap();
   }
+}
+
+int descriptor_table_dup(int fd, enum dup_op_t op, int arg) {
+  if (!stdio_initialized && init_stdio() < 0)
+    return -1;
+
+  // Like `descriptor_table_remove`, release a replaced descriptor only after
+  // unlocking the table: that may block (e.g. to flush a pending write), and
+  // other threads need the table meanwhile.
+  descriptor_table_entry_t replaced = {0};
+  STRONG_LOCK(global_table.lock);
+  int ret = descriptor_table_dup_locked(fd, op, arg, &replaced);
+  STRONG_UNLOCK(global_table.lock);
+  if (replaced.data)
+    descriptor_table_entry_dec(replaced);
+  return ret;
 }
 
 int descriptor_table_remove(int fd) {

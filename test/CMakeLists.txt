@@ -1455,7 +1455,7 @@ function(add_composition_test test_file)
     WHOLE_ARCHIVE ${test_file}_caller_bindings)
   add_test_executable(${callee_out} ${callee_src}
     WHOLE_ARCHIVE ${test_file}_callee_bindings)
-  compose_and_register_test(${composed} ${caller_out} ${callee_out})
+  compose_and_register_test(${composed} ${caller_out} ${callee_out} ${ARGN})
 
   if (BUILD_SHARED)
     add_test_executable(${caller_out_shared} ${caller_src}
@@ -1463,12 +1463,12 @@ function(add_composition_test test_file)
     add_test_executable(${callee_out_shared} ${callee_src}
       WHOLE_ARCHIVE ${test_file}_callee_bindings SHARED)
     compose_and_register_test(${composed_shared}
-      ${caller_out_shared} ${callee_out_shared})
+      ${caller_out_shared} ${callee_out_shared} ${ARGN})
   endif()
 endfunction()
 
 # Composes `caller` with `callee` into `${name}.wasm` and registers the result
-# as a test named `${name}`.
+# as a test named `${name}`. Extra arguments are passed to `register_test`.
 #
 # Note that `add_custom_command` only declares how to produce a file, so a
 # custom target is needed both to get the composition built as part of `all`
@@ -1481,7 +1481,7 @@ function(compose_and_register_test name caller callee)
       -d $<TARGET_FILE:${callee}> -o ${output} --quiet
     DEPENDS ${caller} ${callee} wasm-tools)
   add_custom_target(${name} ALL DEPENDS ${output})
-  register_test(${name} ${name} FILE ${output})
+  register_test(${name} ${name} FILE ${output} ${ARGN})
 endfunction()
 
 add_composition_test(simple)
@@ -1496,6 +1496,14 @@ if (HAVE_WASM_LIBCALL_THREAD_CONTEXT)
   add_composition_test(task_tls_hooks)
   add_composition_test(task_tls_dtors)
   add_composition_test(task_mutex)
+endif()
+
+# A sync export that has to wait for I/O another task is blocked in can't do
+# so: it must trap rather than spin forever. The regex is Wasmtime's message
+# for that trap. If the callee's setup fails it traps differently instead.
+if (ENABLE_COOP_THREADS AND NOT WEB)
+  add_composition_test(blocked_io_barge_in NETWORK
+    PASS_REGULAR_EXPRESSION "cannot block a synchronous task")
 endif()
 
 # ========= Testing Python =============================

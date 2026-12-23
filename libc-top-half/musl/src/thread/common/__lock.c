@@ -19,11 +19,18 @@
 
 void __lock(volatile int *l)
 {
+#ifdef __wasi_cooperative_threads__
+	/* Component-model tasks can interleave at the switch points inside these
+	 * critical sections whether or not a pthread exists, so `need_locks`,
+	 * which only tracks pthreads, can't elide them. */
+	int current = a_cas(l, 0, INT_MIN + 1);
+#else
 	int need_locks = libc.need_locks;
 	if (!need_locks) return;
 	/* fast path: INT_MIN for the lock, +1 for the congestion */
 	int current = a_cas(l, 0, INT_MIN + 1);
 	if (need_locks < 0) libc.need_locks = 0;
+#endif
 	if (!current) return;
 	/* A first spin loop, for medium congestion. */
 	for (unsigned i = 0; i < 10; ++i) {
@@ -65,7 +72,11 @@ void __unlock(volatile int *l)
 #ifndef NDEBUG
 void __wasilibc_assert_held_lock(volatile int *lock) {
   assert(lock);
+#ifdef __wasi_cooperative_threads__
+  assert(*lock < 0);
+#else
   assert(!libc.need_locks || *lock < 0);
+#endif
 }
 
 void __wasilibc_assert_empty_lock(volatile int *lock) {
