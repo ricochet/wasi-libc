@@ -12,6 +12,11 @@ static int __pthread_timedjoin_np(pthread_t t, void **res,
     return EINVAL;
   }
 
+  /* A thread joining itself would wait on its own exit forever */
+  if (t == __pthread_self()) {
+    return EDEADLK;
+  }
+
   /* If already exited, just return the result */
   if (state == DT_EXITED) {
     if (res)
